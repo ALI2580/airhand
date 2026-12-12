@@ -124,8 +124,9 @@ import app.airhand.android.core.OsKind
 import app.airhand.android.core.Preset
 import app.airhand.android.core.PrivacyState
 import app.airhand.android.core.SystemAction
-import app.airhand.android.data.Settings
 import app.airhand.android.data.SavedShortcut
+import app.airhand.android.data.ScaleMode
+import app.airhand.android.data.Settings
 import app.airhand.android.data.ShortcutDefaults
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
@@ -227,9 +228,11 @@ fun PhoneSession(
     val displays by session.displays.collectAsState()
     val currentDisplay by session.currentDisplay.collectAsState()
     val mouseLock by session.mouseLock.collectAsState()
+    val scaleMode by session.scaleMode.collectAsState()
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
     LaunchedEffect(cursor) { view.setCursor(cursor) }
     LaunchedEffect(mouseLock) { view.mouseLock = mouseLock }
+    LaunchedEffect(scaleMode) { view.scaleMode = scaleMode }
     LaunchedEffect(settings.localCursor) { view.localCursor = settings.localCursor }
     LaunchedEffect(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel) {
         view.setWheel(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel)
@@ -1070,7 +1073,7 @@ private fun Quality(session: RemoteSession) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable { session.setQuality(p.quality(q.codec)) }
+                .clickable { session.applyPreset(p) }
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1090,7 +1093,7 @@ private fun Quality(session: RemoteSession) {
             val ok = c in hostCodecs && c in VideoDecoder.decodable
             FilterChip(
                 selected = q.codec == c,
-                onClick = { session.setQuality(q.copy(codec = c)) },
+                onClick = { session.applyCodec(c) },
                 enabled = ok,
                 label = { Text(c.label) },
             )
@@ -1106,7 +1109,23 @@ private fun Quality(session: RemoteSession) {
     }
 }
 
-/** 分类 1：视频与画面（状态浮窗、自动旋转、适应屏幕、画质/编码、多屏切换、防窥模式） */
+/** 画面怎么放进屏幕（按设备记住，见 [RemoteSession.setScaleMode]）：完整显示（比例不同时有黑边）/ 铺满（保持比例，裁掉超出的部分）/ 拉伸（填满，不保持比例） */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Scale(session: RemoteSession) {
+    val scale by session.scaleMode.collectAsState()
+    FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ScaleMode.entries.forEach { m ->
+            FilterChip(
+                selected = scale == m,
+                onClick = { session.setScaleMode(m) },
+                label = { Text(scaleName(m)) },
+            )
+        }
+    }
+}
+
+/** 分类 1：视频与画面（状态浮窗、自动旋转、适应屏幕、画质/编码、画面缩放、多屏切换、防窥模式） */
 @Composable
 private fun VideoCategoryPage(
     session: RemoteSession,
@@ -1138,6 +1157,9 @@ private fun VideoCategoryPage(
 
     MenuSection(stringResource(R.string.menu_quality))
     Quality(session)
+
+    MenuSection(stringResource(R.string.tv_scale))
+    Scale(session)
 
     if (displays.size > 1) {
         MenuSection(stringResource(R.string.menu_displays))

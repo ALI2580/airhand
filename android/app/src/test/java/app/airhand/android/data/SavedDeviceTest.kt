@@ -14,4 +14,15 @@ class SavedDeviceTest {
         val on = old.copy(swapCtrlCommand = true)
         assertEquals(on, SavedDevice.parse(on.toJson()))
     }
+
+    /** 按设备记住的画质 / 编码 / 画面缩放：以前保存的设备没有这几项时都是 null（用全局默认），记了就存得住 */
+    @Test
+    fun qualityAndScaleAreOptionalAndRemembered() {
+        val old = SavedDevice.parse(JSONObject().put("code", "123456").put("hostOs", "Windows"))
+        assertEquals(null, old.preset)
+        assertEquals(null, old.codec)
+        assertEquals(null, old.scale)
+        val d = old.copy(preset = "hd", codec = "h265", scale = "fill")
+        assertEquals(d, SavedDevice.parse(d.toJson()))
+    }
 }

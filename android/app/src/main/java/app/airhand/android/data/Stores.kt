@@ -299,6 +299,12 @@ data class SavedDevice(
     val hostKey: String? = null,
     /** 控制这台 Mac 时互换外接键盘的 Ctrl 和 ⌘（会话菜单的快捷键页里开关，和桌面控制台一样按设备记住） */
     val swapCtrlCommand: Boolean = false,
+    /** 这台设备的画质预设（`Preset.id`，会话菜单里改了记住）；null 表示用设置里的默认画质（和桌面控制台的按设备记住画质一样） */
+    val preset: String? = null,
+    /** 这台设备偏好的编码格式（`Codec.wire`）；null 表示自动（双方都支持的压缩率最高的） */
+    val codec: String? = null,
+    /** 这台设备的画面怎么放进屏幕（`ScaleMode.id`）；null 表示完整显示 */
+    val scale: String? = null,
 ) {
     fun title(): String = alias?.takeIf { it.isNotBlank() } ?: hostName.takeIf { it.isNotBlank() } ?: ""
 
@@ -311,6 +317,9 @@ data class SavedDevice(
         .put("lastUsed", lastUsed)
         .put("hostKey", hostKey ?: JSONObject.NULL)
         .put("swapCtrlCommand", swapCtrlCommand)
+        .put("preset", preset ?: JSONObject.NULL)
+        .put("codec", codec ?: JSONObject.NULL)
+        .put("scale", scale ?: JSONObject.NULL)
 
     companion object {
         fun parse(o: JSONObject) = SavedDevice(
@@ -322,6 +331,9 @@ data class SavedDevice(
             lastUsed = o.optLong("lastUsed"),
             hostKey = o.optStringOrNull("hostKey"),
             swapCtrlCommand = o.optBoolean("swapCtrlCommand"),
+            preset = o.optStringOrNull("preset"),
+            codec = o.optStringOrNull("codec"),
+            scale = o.optStringOrNull("scale"),
         )
     }
 }
@@ -370,6 +382,18 @@ class DeviceStore(context: Context) {
     @Synchronized
     fun setSwapCtrlCommand(code: String, on: Boolean) {
         set(_flow.value.map { if (it.code == code) it.copy(swapCtrlCommand = on) else it })
+    }
+
+    /** 会话里改了画质 / 编码：按设备记住，下次连这台先用它（和桌面控制台的 rememberQuality 一样） */
+    @Synchronized
+    fun setQuality(code: String, preset: String?, codec: String?) {
+        set(_flow.value.map { if (it.code == code) it.copy(preset = preset, codec = codec) else it })
+    }
+
+    /** 会话里换了画面缩放方式：按设备记住 */
+    @Synchronized
+    fun setScale(code: String, scale: String?) {
+        set(_flow.value.map { if (it.code == code) it.copy(scale = scale) else it })
     }
 
     @Synchronized

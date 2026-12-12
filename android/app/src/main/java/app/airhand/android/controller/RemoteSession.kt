@@ -24,6 +24,7 @@ import app.airhand.android.core.ServerState
 import app.airhand.android.core.Stats
 import app.airhand.android.core.SystemAction
 import app.airhand.android.core.optStringOrNull
+import app.airhand.android.data.ScaleMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -157,10 +158,15 @@ class RemoteSession(
     @Volatile
     var onRumble: ((pad: Int, large: Int, small: Int) -> Unit)? = null
     val quality = MutableStateFlow(
-        Preset.of(app.settings.value.preset).quality(
-            VideoDecoder.decodable.firstOrNull { it in Codec.PRIORITY } ?: Codec.H264,
+        Preset.of(saved?.preset ?: app.settings.value.preset).quality(
+            Codec.fromWire(saved?.codec ?: app.settings.value.codec)
+                ?.takeIf { it in VideoDecoder.decodable }
+                ?: VideoDecoder.decodable.firstOrNull { it in Codec.PRIORITY } ?: Codec.H264,
         ),
     )
+
+    /** 这台设备的画面怎么放进屏幕（按设备记住；会话菜单里换，[setScaleMode]） */
+    val scaleMode = MutableStateFlow(ScaleMode.of(saved?.scale))
 
     private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
@@ -694,6 +700,30 @@ class RemoteSession(
         sendSettings()
     }
 
+    /** 菜单里选预设：这次生效，并且按设备记住（下次连这台还是它，和桌面控制台的 rememberQuality 一样） */
+    fun applyPreset(p: Preset) {
+        setQuality(p.quality(quality.value.codec))
+        rememberQuality()
+    }
+
+    /** 菜单里点编码格式：这次生效，并且按设备记住（对方不支持时握手后的自动选择照旧退而求其次） */
+    fun applyCodec(c: Codec) {
+        setQuality(quality.value.copy(codec = c))
+        rememberQuality()
+    }
+
+    /** 把现在会话的画质 / 编码记到这台设备（只由用户点菜单触发；自动降级不记，免得临时情况盖掉用户的选择） */
+    private fun rememberQuality() {
+        val q = quality.value
+        app.devices.setQuality(code, Preset.match(q)?.id ?: saved?.preset, q.codec.wire)
+    }
+
+    /** 画面缩放方式（完整显示 / 铺满 / 拉伸）：立刻重排画面，并按设备记住 */
+    fun setScaleMode(m: ScaleMode) {
+        scaleMode.value = m
+        app.devices.setScale(code, m.id)
+    }
+
     /**
      * 画面放大了 / 缩回去了（[RemoteView] 每次移动、缩放都会告诉这里，在主线程上）。
      * 放大时向对方要放大后看得清的分辨率（按档位，最多到原始分辨率，还要本机解码器放得下；码率上限不变，
@@ -716,10 +746,10 @@ class RemoteSession(
 
     private fun usableCodecs(host: List<Codec>): List<Codec> = Codec.PRIORITY.filter { it in host && it in VideoDecoder.decodable }
 
-    /** 要用的格式：用户在设置里选的（双方都支持时），否则双方都支持的压缩率最高的 */
+    /** 要用的格式：这台设备记住的 > 设置里选的（双方都支持时），否则双方都支持的压缩率最高的 */
     private fun pickCodec(host: List<Codec>): Codec {
         val usable = usableCodecs(host)
-        val preferred = Codec.fromWire(app.settings.value.codec)
+        val preferred = Codec.fromWire(saved?.codec ?: app.settings.value.codec)
         return preferred?.takeIf { it in usable } ?: usable.firstOrNull() ?: Codec.H264
     }
 

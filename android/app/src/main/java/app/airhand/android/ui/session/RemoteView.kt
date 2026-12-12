@@ -223,8 +223,8 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     }
 
     /**
-     * 画面怎样放进视图（电视用）：完整显示 / 铺满（裁掉超出的部分）/ 拉伸。
-     * 只有完整显示时才能双指放大（手机一直是完整显示）
+     * 画面怎样放进视图：完整显示 / 铺满（裁掉超出的部分）/ 拉伸。
+     * 只有完整显示时才能双指放大。电视跟着设置里的默认值；手机 / 平板按设备记住（见 `RemoteSession.setScaleMode`）
      */
     var scaleMode = ScaleMode.FIT
         set(v) {
