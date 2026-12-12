@@ -749,18 +749,24 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
-        if (!interactive || !e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
+        // 平板自带触控板（Android 12+ 报 SOURCE_TOUCHPAD）不在 POINTER 类里：
+        // 以前双指滚动的 ACTION_SCROLL 被入口直接挡掉，这里把它放进来（[scroll]）
+        val touchpad = e.isFromSource(InputDevice.SOURCE_TOUCHPAD)
+        if (!interactive || !(e.isFromSource(InputDevice.SOURCE_CLASS_POINTER) || touchpad)) return super.onGenericMotionEvent(e)
         // 鼠标指针停在哪（编辑方案时也记着）：被系统改成滑动的滚轮从这里开始
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) swipeWheel.pointerAt(e.x, e.y)
         // 编辑方案时不操作对方
         if (editor != null) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> {
-                moveMouse(e)
-                return true
+                // 触控板的 hover 不驱动指针：跟手的那份由系统合成的鼠标事件负责，重复发会双倍移动
+                if (!touchpad) {
+                    moveMouse(e)
+                    return true
+                }
             }
             MotionEvent.ACTION_SCROLL -> {
-                scroll(e)
+                scroll(e, fromTouchpad = touchpad)
                 return true
             }
         }
@@ -787,8 +793,13 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         gestures.touchScrollFling = fling
     }
 
-    private fun scroll(e: MotionEvent) =
-        wheelBy(e.getAxisValue(MotionEvent.AXIS_HSCROLL), e.getAxisValue(MotionEvent.AXIS_VSCROLL), e.eventTime)
+    /** 触控板双指滚动的滚动轴按像素报（鼠标滚轮是格数）：按“滚一行多少像素”换算成格 */
+    private val scrollLinePx = ViewConfiguration.get(context).scaledVerticalScrollFactor.coerceAtLeast(1f)
+
+    private fun scroll(e: MotionEvent, fromTouchpad: Boolean = false) {
+        val f = if (fromTouchpad) 1f / scrollLinePx else 1f
+        wheelBy(e.getAxisValue(MotionEvent.AXIS_HSCROLL) * f, e.getAxisValue(MotionEvent.AXIS_VSCROLL) * f, e.eventTime)
+    }
 
     /** 滚轮滚了 [h] / [v] 格（AXIS_HSCROLL / AXIS_VSCROLL，向右 / 向上为正），[t] 是事件的时间 */
     private fun wheelBy(h: Float, v: Float, t: Long) {
