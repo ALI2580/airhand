@@ -255,7 +255,8 @@ pub struct GhAsset {
 
 /// tag（`v0.4.2`、`v0.4.2-rc.1`）里的版本号
 pub fn parse_tag(tag: &str) -> Option<Version> {
-    Version::parse(tag.trim().strip_prefix('v')?).ok()
+    let tag = tag.trim();
+    Version::parse(tag.strip_prefix("pp-").unwrap_or(tag).strip_prefix('v')?).ok()
 }
 
 /// `sha256:…` → 32 字节
@@ -635,6 +636,13 @@ mod tests {
 
     const REPO: &str = "sqlpxc/airhand";
     const SUFFIX: &str = "windows-x64-setup.exe";
+
+    #[test]
+    fn reads_fork_tags() {
+        assert_eq!(parse_tag("pp-v0.4.4-rc.1"), parse_tag("v0.4.4-rc.1"));
+        assert!(parse_tag("pp-v0.4.4-rc.1").is_some());
+        assert!(parse_tag("pp-0.4.4").is_none());
+    }
 
     fn release(tag: &str, prerelease: bool, with_asset: bool) -> GhRelease {
         let v = tag.trim_start_matches('v');

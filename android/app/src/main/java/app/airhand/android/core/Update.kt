@@ -172,7 +172,7 @@ object UpdateCheck {
             val r = releases.optJSONObject(i) ?: continue
             if (r.optBoolean("draft")) continue
             val tag = r.optString("tag_name")
-            val v = tag.takeIf { it.startsWith("v") }?.let { AppVersion.parse(it) } ?: continue
+            val v = tag.removePrefix("pp-").takeIf { it.startsWith("v") }?.let { AppVersion.parse(it) } ?: continue
             val pre = r.optBoolean("prerelease") || v.prerelease
             if ((channel == UpdateChannel.STABLE && pre) || v <= current) continue
             if (best != null && v <= best.first) continue
