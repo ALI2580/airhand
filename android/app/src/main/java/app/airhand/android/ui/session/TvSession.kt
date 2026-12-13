@@ -359,9 +359,10 @@ private fun TvMenu(
             showQuality = true
         }
         if (showQuality) {
+            val preferred by session.preferredCodec.collectAsState()
             TvQualityDialog(
                 q = q,
-                preferred = Codec.fromWire(settings.codec),
+                preferred = Codec.fromWire(preferred),
                 available = if (hello != null) session.usableCodecs() else emptyList(),
                 onQuality = session::setQuality,
                 onCodec = session::setCodec,

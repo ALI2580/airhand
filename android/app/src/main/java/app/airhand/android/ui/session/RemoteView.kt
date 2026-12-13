@@ -229,7 +229,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (keep) zoomAround(cx, cy) else fit()
     }
 
-    /** 手机一直是完整显示，在此基础上双指放大；电视由菜单和画面里的黑边决定。 */
+    /** 画面怎样放进视图：手机 / 平板由会话菜单按设备选（[RemoteSession.setScaleMode]），电视由菜单和画面里的黑边决定。 */
     private var scaleMode = ScaleMode.FIT
     private var tvCrop = TvCrop.FULL
 

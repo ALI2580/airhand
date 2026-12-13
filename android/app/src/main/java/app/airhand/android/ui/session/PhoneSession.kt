@@ -129,6 +129,7 @@ import app.airhand.android.core.PrivacyState
 import app.airhand.android.core.SystemAction
 import app.airhand.android.data.Settings
 import app.airhand.android.data.SavedShortcut
+import app.airhand.android.data.ScaleMode
 import app.airhand.android.data.ShortcutDefaults
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
@@ -246,6 +247,9 @@ fun PhoneSession(
         view.setCursor(if (extended) cursor.copy(inFrame = true) else cursor)
     }
     LaunchedEffect(mouseLock) { view.mouseLock = mouseLock }
+    // 画面缩放按设备记住（会话菜单里改）；电视那边由 setTvScale 的自动裁黑边决定，不走这里
+    val scaleMode by session.scaleMode.collectAsState()
+    LaunchedEffect(scaleMode) { view.setTvScale(scaleMode) }
     LaunchedEffect(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel) {
         view.setWheel(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel)
     }
@@ -1124,9 +1128,10 @@ private fun VideoCategoryPage(
     val q by session.quality.collectAsState()
     val hello by session.hello.collectAsState()
     val encoder by session.encoder.collectAsState()
+    val preferred by session.preferredCodec.collectAsState()
     QualityControls(
         q = q,
-        preferred = Codec.fromWire(settings.codec),
+        preferred = Codec.fromWire(preferred),
         available = if (hello != null) session.usableCodecs() else emptyList(),
         onQuality = session::setQuality,
         onCodec = session::setCodec,
@@ -1150,6 +1155,31 @@ private fun VideoCategoryPage(
         desc = stringResource(R.string.auto_rotate_desc),
         checked = settings.autoRotate,
     ) { v -> onUpdate { it.copy(autoRotate = v) } }
+
+    MenuSection(stringResource(R.string.tv_scale))
+    Scale(session)
+}
+
+/**
+ * 画面怎样放进屏幕（按设备记住，见 [RemoteSession.setScaleMode]）：完整显示（比例不同时有黑边）/
+ * 铺满（保持比例，裁掉超出的部分）/ 拉伸（填满，不保持比例）。自动裁黑边是电视专用的，这里不列。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Scale(session: RemoteSession) {
+    val scale by session.scaleMode.collectAsState()
+    FlowRow(
+        Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ScaleMode.entries.filter { it != ScaleMode.AUTO }.forEach { m ->
+            FilterChip(
+                selected = scale == m,
+                onClick = { session.setScaleMode(m) },
+                label = { Text(scaleName(m)) },
+            )
+        }
+    }
 }
 
 /** 鼠标与触控（锁定鼠标、本地光标、外接鼠标滚轮、屏幕双指滑动） */

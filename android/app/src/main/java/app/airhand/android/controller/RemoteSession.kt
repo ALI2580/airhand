@@ -25,6 +25,7 @@ import app.airhand.android.core.ServerState
 import app.airhand.android.core.Stats
 import app.airhand.android.core.SystemAction
 import app.airhand.android.core.optStringOrNull
+import app.airhand.android.data.ScaleMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -167,9 +168,29 @@ class RemoteSession(
     @Volatile
     var onRumble: ((pad: Int, large: Int, small: Int) -> Unit)? = null
     private val selection by lazy { CodecSelection(VideoDecoder.decodable) }
-    val quality = MutableStateFlow(app.settings.value.quality())
+
+    /** 这台设备记住的编码偏好（空 = 自动）；没记过就用设置里的。握手后的自动降级不改它 */
+    val preferredCodec = MutableStateFlow(saved?.codec ?: app.settings.value.codec)
+
+    /** 画质：这台设备记住的 > 设置里的默认（和桌面控制台一样按设备记，见 [SavedDevice.quality]） */
+    val quality = MutableStateFlow(
+        (saved?.quality ?: app.settings.value.quality())
+            .copy(codec = Codec.fromWire(preferredCodec.value) ?: Codec.H264),
+    )
     /** 这次会话里失败的格式；与设置里的用户偏好分开。 */
     val decoderFailure = MutableStateFlow<Codec?>(null)
+
+    /**
+     * 画面怎样放进屏幕（按设备记住）：完整显示 / 铺满（裁掉超出的部分）/ 拉伸。
+     * 电视不走这里，用设置里的 `tvScale` 和自动裁黑边（[RemoteView.setTvScale]）。
+     */
+    val scaleMode = MutableStateFlow(saved?.scale?.let { ScaleMode.of(it) } ?: ScaleMode.FIT)
+
+    /** 菜单里换了画面缩放：记住这台设备的 */
+    fun setScaleMode(m: ScaleMode) {
+        scaleMode.value = m
+        app.devices.setScale(code, m)
+    }
 
     private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
@@ -719,7 +740,8 @@ class RemoteSession(
     fun setQuality(q: Quality) {
         // 编辑其它参数时即使后台刚回退，也不能切回之前的坏格式。
         quality.value = q.copy(codec = quality.value.codec)
-        app.updateSettings { it.withQuality(q) }
+        // 按设备记住（只有用户在菜单里改才走到这里）：下次连这台设备还是这套画质
+        app.devices.setQuality(code, q)
         refreshSettings()
     }
 
@@ -743,8 +765,8 @@ class RemoteSession(
     /** 双方都支持的编码格式（对方能编码、本机能硬件解码），压缩率从高到低；还没连上时为空 */
     fun usableCodecs(): List<Codec> = selection.available(hello.value?.codecs ?: emptyList())
 
-    /** 要用的格式：用户在设置里选的（双方都支持时），否则双方都支持的压缩率最高的 */
-    private fun pickCodec(host: List<Codec>) = selection.pick(host, Codec.fromWire(app.settings.value.codec))
+    /** 要用的格式：这台设备记住的 > 设置里选的（双方都支持时），否则双方都支持的压缩率最高的 */
+    private fun pickCodec(host: List<Codec>) = selection.pick(host, Codec.fromWire(preferredCodec.value))
 
     @Synchronized
     private fun negotiate(host: List<Codec>) {
@@ -764,10 +786,11 @@ class RemoteSession(
         refreshSettings()
     }
 
-    /** 选编码格式（null = 自动）：记进设置，以后的会话（包括重连）也用它 */
+    /** 选编码格式（null = 自动）：按设备记住，以后连这台设备（包括重连）也用它 */
     @Synchronized
     fun setCodec(c: Codec?) {
-        app.updateSettings { it.copy(codec = c?.wire ?: "") }
+        preferredCodec.value = c?.wire ?: ""
+        app.devices.setCodec(code, c?.wire)
         if (c != null) selection.retry(c)
         decoderFailure.value = null
         negotiate(hello.value?.codecs ?: Codec.PRIORITY)

@@ -348,6 +348,16 @@ data class SavedDevice(
     val hostKey: String? = null,
     /** 控制这台 Mac 时互换外接键盘的 Ctrl 和 ⌘（会话菜单的快捷键页里开关，和桌面控制台一样按设备记住） */
     val swapCtrlCommand: Boolean = false,
+    /**
+     * 这台设备的画质（用户在会话菜单里调的 fps / 码率 / 短边 / 自适应）；null 表示用设置里的默认画质。
+     * 和桌面控制台按设备记画质一样（`client/src/lib/actions.ts` 的 rememberQuality）：只记用户的选择，
+     * 握手后的自动降级、放大时的临时分辨率不写进来。编码偏好单独存（[codec]），免得把协商结果当成偏好。
+     */
+    val quality: Quality? = null,
+    /** 这台设备偏好的编码格式（`Codec.wire`）；null 表示自动（双方都支持的压缩率最高的） */
+    val codec: String? = null,
+    /** 这台设备的画面怎样放进屏幕（`ScaleMode.id`）；null 表示完整显示 */
+    val scale: String? = null,
 ) {
     fun title(): String = alias?.takeIf { it.isNotBlank() } ?: hostName.takeIf { it.isNotBlank() } ?: ""
 
@@ -360,6 +370,15 @@ data class SavedDevice(
         .put("lastUsed", lastUsed)
         .put("hostKey", hostKey ?: JSONObject.NULL)
         .put("swapCtrlCommand", swapCtrlCommand)
+        .put("quality", quality?.let {
+            JSONObject()
+                .put("fps", it.fps)
+                .put("bitrateKbps", it.kbps)
+                .put("maxShort", it.maxShort)
+                .put("adaptive", it.adaptive)
+        } ?: JSONObject.NULL)
+        .put("codec", codec ?: JSONObject.NULL)
+        .put("scale", scale ?: JSONObject.NULL)
 
     companion object {
         fun parse(o: JSONObject) = SavedDevice(
@@ -371,6 +390,17 @@ data class SavedDevice(
             lastUsed = o.optLong("lastUsed"),
             hostKey = o.optStringOrNull("hostKey"),
             swapCtrlCommand = o.optBoolean("swapCtrlCommand"),
+            quality = o.optJSONObject("quality")?.let { q ->
+                val fps = q.optInt("fps", -1)
+                val kbps = q.optInt("bitrateKbps", -1)
+                val maxShort = q.optInt("maxShort", -1)
+                // 存下来的值越界（换了版本、手改过存档）就当没记过，退回设置里的默认画质
+                if (fps in Quality.FPS && kbps in Quality.KBPS && Quality.validShort(maxShort)) {
+                    Quality(fps, kbps, maxShort, q.optBoolean("adaptive", true))
+                } else null
+            },
+            codec = o.optStringOrNull("codec"),
+            scale = o.optStringOrNull("scale"),
         )
     }
 }
@@ -419,6 +449,24 @@ class DeviceStore(context: Context) {
     @Synchronized
     fun setSwapCtrlCommand(code: String, on: Boolean) {
         set(_flow.value.map { if (it.code == code) it.copy(swapCtrlCommand = on) else it })
+    }
+
+    /** 会话菜单里改了画质：记住这台设备的（和桌面控制台一样按设备记，见 [SavedDevice.quality]） */
+    @Synchronized
+    fun setQuality(code: String, q: Quality) {
+        set(_flow.value.map { if (it.code == code) it.copy(quality = q) else it })
+    }
+
+    /** 会话菜单里选了编码格式；null = 自动 */
+    @Synchronized
+    fun setCodec(code: String, wire: String?) {
+        set(_flow.value.map { if (it.code == code) it.copy(codec = wire) else it })
+    }
+
+    /** 会话菜单里改了画面缩放；null = 完整显示 */
+    @Synchronized
+    fun setScale(code: String, mode: ScaleMode?) {
+        set(_flow.value.map { if (it.code == code) it.copy(scale = mode?.id) else it })
     }
 
     @Synchronized
