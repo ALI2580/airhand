@@ -220,6 +220,9 @@
     <string name="double_tap_keyboard_desc">快速双击悬浮圆钮直接呼出或收起键盘，单击仍打开菜单</string>
     <string name="nav_keys">控制手机时显示导航键</string>
     <string name="nav_keys_desc">在画面下方显示返回、主页、最近任务</string>
+    <string name="capture_system_keys">捕获系统快捷键</string>
+    <string name="capture_system_keys_desc">外接键盘的 Alt+Tab、Win 等组合键发给对方，不触发本机的。需要开启无障碍服务。</string>
+    <string name="capture_system_keys_note">只在远程画面处于前台时生效。Ctrl+Alt+Shift+Q 随时关掉它。电源、音量和部分厂商 Fn 组合仍归系统；如果别的应用已经在过滤按键，这里可能收不到。</string>
     <string name="local_cursor">拖动窗口时显示本地光标</string>
     <string name="local_cursor_desc">对方拖动、缩放窗口时会把光标画进画面里。打开时照样画本机的光标，跟手不延迟；关闭时只看画面里的那个</string>
     <string name="reverse_wheel">反转鼠标滚轮</string>

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Description
@@ -94,6 +95,7 @@ import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
 import app.airhand.android.host.HostService
 import app.airhand.android.host.HostState
+import app.airhand.android.host.InputService
 import app.airhand.android.ui.ChoiceDialog
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.EditTextDialog
@@ -196,6 +198,19 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     }
                     Toggle(Icons.Outlined.Navigation, stringResource(R.string.nav_keys), stringResource(R.string.nav_keys_desc), s.navKeys) { v ->
                         app.updateSettings { it.copy(navKeys = v) }
+                    }
+                    Toggle(Icons.Outlined.KeyboardHide, stringResource(R.string.capture_system_keys), stringResource(R.string.capture_system_keys_desc), s.captureSystemKeys) { v ->
+                        app.updateSettings { it.copy(captureSystemKeys = v) }
+                        // 要无障碍服务在系统之前拿到按键；没开就引导去开（侧载的还要先允许受限制的设置）
+                        if (v && !InputService.isEnabled(ctx)) dialog = "a11yCapture"
+                    }
+                    if (s.captureSystemKeys) {
+                        Text(
+                            stringResource(R.string.capture_system_keys_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
+                        )
                     }
                     Text(
                         stringResource(R.string.on_screen_keys_game_note),
@@ -500,6 +515,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                 app.devices.clear()
             },
         )
+        "a11yCapture" -> AccessibilityGuide(onDismiss = { dialog = null })
     }
 }
 

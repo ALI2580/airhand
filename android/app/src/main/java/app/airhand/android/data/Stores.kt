@@ -110,6 +110,11 @@ data class Settings(
     val tvScale: ScaleMode = ScaleMode.AUTO,
     /** 控制手机时显示返回 / 主页 / 最近任务按钮 */
     val navKeys: Boolean = true,
+    /**
+     * 外接键盘的系统快捷键（Alt+Tab、Win 等）也发给对方，不触发本机的。
+     * 需要无障碍服务（[app.airhand.android.host.InputService]）在系统之前拿到按键，见设置里的说明。
+     */
+    val captureSystemKeys: Boolean = false,
     /** 远程画面上方显示状态信息（走的路、编码格式、帧率、分辨率、码率、解码器、解码耗时、延迟、抖动、卡顿帧） */
     val showStats: Boolean = false,
     /** 手机上的远程画面跟着手机的方向（重力感应）横 / 竖；关掉时跟着对方的画面走。菜单里都可以手动换 */
@@ -191,6 +196,7 @@ data class Settings(
         .put("codec", codec)
         .put("tvScale", tvScale.id)
         .put("navKeys", navKeys)
+        .put("captureSystemKeys", captureSystemKeys)
         .put("showStats", showStats)
         .put("autoRotate", autoRotate)
         .put("doubleTapKeyboard", doubleTapKeyboard)
@@ -248,6 +254,7 @@ data class Settings(
                 codec = o.optString("codec", d.codec),
                 tvScale = ScaleMode.of(o.optStringOrNull("tvScale")),
                 navKeys = o.optBoolean("navKeys", d.navKeys),
+                captureSystemKeys = o.optBoolean("captureSystemKeys", d.captureSystemKeys),
                 showStats = o.optBoolean("showStats", d.showStats),
                 autoRotate = o.optBoolean("autoRotate", d.autoRotate),
                 doubleTapKeyboard = o.optBoolean("doubleTapKeyboard", d.doubleTapKeyboard),

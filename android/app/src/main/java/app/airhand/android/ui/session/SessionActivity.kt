@@ -63,6 +63,7 @@ import app.airhand.android.core.Code
 import app.airhand.android.core.DisplayInfo
 import app.airhand.android.core.ExtensionState
 import app.airhand.android.core.OsKind
+import app.airhand.android.host.InputService
 import app.airhand.android.ui.AirhandActivity
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.theme.AirhandTheme
@@ -133,6 +134,8 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
                 showCursor = false
             }
         }
+        // 外接键盘的系统快捷键：无障碍服务在系统之前把键交给这里（开了开关才生效，见 [captureKey]）
+        InputService.keySink = captureSink
         // 横竖屏：默认跟随手机重力感应自动旋转，也可在设置里关闭改为跟随对方画面方向，或菜单里手动切换；电视保持横屏
         if (AirhandApp.isTv(this)) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -296,6 +299,33 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 
+    /** 注册给无障碍服务的出口（用同一个对象，[onDestroy] 才认得出是不是自己注册的） */
+    private val captureSink: (KeyEvent) -> Boolean = { captureKey(it) }
+
+    /**
+     * 无障碍服务在系统之前拿到的外接键盘按键（[InputService.onKeyEvent]）。
+     *
+     * 平时 Alt+Tab、Win 这些组合键在到达应用之前就被系统拿走了，[dispatchKeyEvent] 根本收不到；
+     * 开了「捕获系统快捷键」后走这里，发给对方并吃掉，本机不触发。返回 true = 已发给对方。
+     *
+     * 吃掉的键不会再走到 [dispatchKeyEvent]，所以不会重复发；没吃掉的照常走原来的路。
+     * 逃生组合 Ctrl+Alt+Shift+Q 永远放行，并关掉捕获、松开对方那边按着的键。
+     */
+    private fun captureKey(e: KeyEvent): Boolean {
+        if (!app.settings.value.captureSystemKeys) return false
+        if (!focused.value || session?.phase?.value != RemoteSession.Phase.Live) return false
+        // 软键盘、注入出来的虚拟设备不算外接键盘
+        if (e.device?.isVirtual != false) return false
+        if (e.keyCode == KeyEvent.KEYCODE_Q && e.isCtrlPressed && e.isAltPressed && e.isShiftPressed) {
+            app.updateSettings { it.copy(captureSystemKeys = false) }
+            keyboard.releaseKeys()
+            return false
+        }
+        if (gamepads?.key(e) == true) return true
+        // 复用画面那套映射：粘滞修饰键、按着的键、Ctrl↔⌘ 互换、返回 / 音量留给本机，全都一致
+        return view.hardwareKey(e)
+    }
+
     /**
      * 不是从界面上离开的（[exit]）却要结束了：在最近任务里把应用划掉了，而进程还活着（例如本机正在被控，前台服务撑着进程）。
      * 这时没人看得到画面、也没处点断开，会话不能留在后台一直连着（对方开着防窥的话一直黑屏、本机的人用不了）：
@@ -305,6 +335,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     override fun onDestroy() {
         val s = session
         gamepads?.release()
+        if (InputService.keySink === captureSink) InputService.keySink = null
         // 不再要求高刷显示模式，交回系统仲裁
         window.attributes = window.attributes.apply { preferredDisplayModeId = 0 }
         if (s != null && s.onRumble != null) {

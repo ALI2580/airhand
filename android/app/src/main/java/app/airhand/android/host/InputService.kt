@@ -1,6 +1,7 @@
 package app.airhand.android.host
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
@@ -17,9 +18,15 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import app.airhand.android.AirhandApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -31,13 +38,42 @@ import org.json.JSONObject
  */
 class InputService : AccessibilityService() {
     private var injector: Injector? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         injector = Injector(this)
         instance = this
         _connected.value = true
+        // 只在用户打开「捕获系统快捷键」时才向系统要按键过滤：一直要着会占掉系统唯一的
+        // 键事件过滤名额，把用户装的其它无障碍工具（改键之类）挤掉
+        scope.launch {
+            AirhandApp.instance.settings.flow.collect { applyKeyFilter(it.captureSystemKeys) }
+        }
         Log.i(TAG, "accessibility service connected")
+    }
+
+    /** 开 / 关按键过滤（[AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS]，要在 xml 里声明 capability） */
+    private fun applyKeyFilter(on: Boolean) {
+        val info = serviceInfo ?: return
+        val want = if (on) info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        else info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+        if (want == info.flags) return
+        runCatching {
+            info.flags = want
+            serviceInfo = info
+            Log.i(TAG, "key event filtering ${if (on) "on" else "off"}")
+        }.onFailure { Log.w(TAG, "can't change key event filtering: $it") }
+    }
+
+    /**
+     * 系统快捷键（Alt+Tab、Win 等）在到达应用之前先经过这里（开了按键过滤才有）。
+     * 交给会话界面处理：它认下了就吃掉，本机的快捷键不会触发；不认就原样放行。
+     * 没开会话 / 没开开关时 [keySink] 为空，一律放行，不影响本机正常用键盘。
+     */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val sink = keySink ?: return false
+        return runCatching { sink(event) }.getOrDefault(false)
     }
 
     override fun onDestroy() {
@@ -52,6 +88,7 @@ class InputService : AccessibilityService() {
 
     private fun disconnect() {
         if (instance === this) instance = null
+        scope.cancel()
         injector?.release()
         injector = null
         _connected.value = false
@@ -66,6 +103,13 @@ class InputService : AccessibilityService() {
         @Volatile
         private var instance: InputService? = null
         private val _connected = MutableStateFlow(false)
+
+        /**
+         * 会话界面注册的按键出口（[app.airhand.android.ui.session.SessionActivity]）：
+         * 返回 true 表示这个键已经发给对方、要吃掉。同一时刻只有一个会话界面。
+         */
+        @Volatile
+        var keySink: ((KeyEvent) -> Boolean)? = null
 
         /** 无障碍服务已经开着（可以远程操作） */
         val connected: StateFlow<Boolean> = _connected.asStateFlow()
