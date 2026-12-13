@@ -38,7 +38,9 @@ import org.json.JSONObject
  */
 class InputService : AccessibilityService() {
     private var injector: Injector? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** 每次连上重新建：断开时取消掉，同一个实例再连上也能重新监听设置（取消过的 scope 不能复用） */
+    private var scope: CoroutineScope? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -47,8 +49,8 @@ class InputService : AccessibilityService() {
         _connected.value = true
         // 只在用户打开「捕获系统快捷键」时才向系统要按键过滤：一直要着会占掉系统唯一的
         // 键事件过滤名额，把用户装的其它无障碍工具（改键之类）挤掉
-        scope.launch {
-            AirhandApp.instance.settings.flow.collect { applyKeyFilter(it.captureSystemKeys) }
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main).apply {
+            launch { AirhandApp.instance.settings.flow.collect { applyKeyFilter(it.captureSystemKeys) } }
         }
         Log.i(TAG, "accessibility service connected")
     }
@@ -88,7 +90,8 @@ class InputService : AccessibilityService() {
 
     private fun disconnect() {
         if (instance === this) instance = null
-        scope.cancel()
+        scope?.cancel()
+        scope = null
         injector?.release()
         injector = null
         _connected.value = false
