@@ -16,7 +16,7 @@ class UpdateCheckTest {
     private fun v(s: String) = AppVersion.parse(s)!!
 
     private fun release(tag: String, prerelease: Boolean, withApk: Boolean = true, draft: Boolean = false): JSONObject {
-        val ver = tag.removePrefix("v")
+        val ver = tag.removePrefix("pp-").removePrefix("v")
         val assets = JSONArray().put(
             JSONObject()
                 .put("name", "SHA256SUMS.txt")
@@ -47,6 +47,20 @@ class UpdateCheckTest {
         .put(release("v0.3.1", false))
 
     private fun picked(l: JSONArray, c: UpdateChannel, current: String) = UpdateCheck.pick(l, c, v(current), repo)?.version
+
+    @Test
+    fun viewportOnlyAppearsWhenRequested() {
+        val q = Quality(60, 8000, 1080)
+        assertFalse(q.toJson().has("viewport"))
+        assertEquals("[3392,2400]", q.copy(viewport = 3392 to 2400).toJson().getJSONArray("viewport").toString())
+    }
+
+    @Test
+    fun forkTagsRespectChannel() {
+        val l = JSONArray().put(release("pp-v0.4.4-rc.1", true)).put(release("pp-v0.4.3", false))
+        assertEquals("0.4.4-rc.1", picked(l, UpdateChannel.PRERELEASE, "0.4.3-rc.1"))
+        assertEquals("0.4.3", picked(l, UpdateChannel.STABLE, "0.4.3-rc.1"))
+    }
 
     @Test
     fun versions() {

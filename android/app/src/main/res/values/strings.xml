@@ -630,4 +630,7 @@
     <string name="tv_scale_fit">Fit</string>
     <string name="tv_scale_fill">Fill (crop edges)</string>
     <string name="tv_scale_stretch">Stretch</string>
+    <string name="follow_viewport">Match this screen</string>
+    <string name="follow_viewport_desc">Switch Windows to a virtual display with a similar aspect ratio. Local displays go dark until you turn this off or disconnect.</string>
+    <string name="follow_viewport_fallback">This host does not support display matching. Fill and crop locally instead.</string>
 </resources>

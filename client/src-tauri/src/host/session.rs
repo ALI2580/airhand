@@ -581,16 +581,17 @@ impl Platform for Desktop {
         if !dark {
             power::wake_display();
         }
-        let (mut displays, codecs, env_notice, encoder_notice) = tokio::task::spawn_blocking(|| {
-            (
-                capture::displays(),
-                super::encoder::available_codecs(),
-                capture::environment_notice(),
-                super::encoder::environment_notice(),
-            )
-        })
-        .await
-        .unwrap_or_default();
+        let (mut displays, codecs, env_notice, encoder_notice) =
+            tokio::task::spawn_blocking(|| {
+                (
+                    capture::displays(),
+                    super::encoder::available_codecs(),
+                    capture::environment_notice(),
+                    super::encoder::environment_notice(),
+                )
+            })
+            .await
+            .unwrap_or_default();
         if displays.is_empty() && self.screens.can_fill_in() {
             // 本机的显示器关了电源（或者没接）：虚拟显示器马上补上，等它出来再开始，不先告诉控制端"没有显示器"
             info!(
@@ -629,6 +630,7 @@ impl Platform for Desktop {
             shown: view.iter().map(|v| v.display).collect(),
             // 每个显示器一路：采集、编码各是各的（硬件编码器同时开不了那么多时自己退回软件编码）
             streams: MAX_STREAMS,
+            follow_viewport: self.screens.can_follow(),
         }))?;
         if self.displays.is_empty() {
             self.out.send(&notice(Notice::NoDisplays))?;
@@ -700,6 +702,8 @@ impl Platform for Desktop {
                 }
             }
             Request::Settings(s) => {
+                // Only authenticated post-handshake requests may change the desktop.
+                self.screens.follow(s.viewport);
                 self.settings = s;
                 for (stream, p) in self.pipelines.iter().enumerate() {
                     if let Some(p) = p {

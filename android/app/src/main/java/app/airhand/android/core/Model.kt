@@ -27,6 +27,7 @@ data class Quality(
     val maxShort: Int,
     val adaptive: Boolean = true,
     val codec: Codec = Codec.H264,
+    val viewport: Pair<Int, Int>? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("fps", fps)
@@ -34,6 +35,7 @@ data class Quality(
         .put("maxShort", maxShort)
         .put("adaptive", adaptive)
         .put("codec", codec.wire)
+        .apply { viewport?.let { (w, h) -> put("viewport", JSONArray().put(w).put(h)) } }
 }
 
 /** 画质预设：与桌面控制台（client/src/lib/presets.ts）相同 */
@@ -136,6 +138,7 @@ data class HostHello(
     val touch: Boolean,
     /** 支持的系统操作（返回、主页……） */
     val actions: List<SystemAction>,
+    val followViewport: Boolean = false,
 )
 
 /** 系统操作，与 Rust 的 `airhand_proto::session::SystemAction` 对应（JSON 里的名字是 camelCase） */

@@ -112,6 +112,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.viewinterop.AndroidView
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
@@ -232,7 +233,11 @@ fun PhoneSession(
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
     LaunchedEffect(cursor) { view.setCursor(cursor) }
     LaunchedEffect(mouseLock) { view.mouseLock = mouseLock }
-    LaunchedEffect(scaleMode) { view.scaleMode = scaleMode }
+    val following by session.followViewport.collectAsState()
+    val peer by session.hello.collectAsState()
+    LaunchedEffect(scaleMode, following, peer) {
+        view.scaleMode = if (following && peer?.followViewport != true) ScaleMode.FILL else scaleMode
+    }
     LaunchedEffect(settings.localCursor) { view.localCursor = settings.localCursor }
     LaunchedEffect(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel) {
         view.setWheel(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel)
@@ -296,7 +301,8 @@ fun PhoneSession(
             factory = { view },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = navBar),
+                .padding(bottom = navBar)
+                .onSizeChanged { session.resizeViewport(it.width, it.height) },
         )
 
         val covered = SessionStatus(session, big = false, onExit = onExit)
@@ -1159,7 +1165,15 @@ private fun VideoCategoryPage(
     Quality(session)
 
     MenuSection(stringResource(R.string.tv_scale))
-    Scale(session)
+    val following by session.followViewport.collectAsState()
+    val peer by session.hello.collectAsState()
+    ToggleRow(
+        title = stringResource(R.string.follow_viewport),
+        desc = stringResource(if (peer?.followViewport == true) R.string.follow_viewport_desc else R.string.follow_viewport_fallback),
+        checked = following,
+        onChange = session::setFollowViewport,
+    )
+    if (!following || peer?.followViewport == true) Scale(session)
 
     if (displays.size > 1) {
         MenuSection(stringResource(R.string.menu_displays))

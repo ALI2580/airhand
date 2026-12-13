@@ -344,7 +344,8 @@ private fun TvMenu(
         // 编码格式：自动 → 双方都支持的各种格式，按一下换一个；选择会记下来
         if (hello != null) {
             val usable = session.usableCodecs().reversed()
-            val chosen = Codec.fromWire(settings.codec)?.takeIf { it in usable }
+            val preferred by session.preferredCodec.collectAsState()
+            val chosen = Codec.fromWire(preferred)?.takeIf { it in usable }
             val choices = listOf<Codec?>(null) + usable
             TvMenuItem(
                 Icons.Outlined.VideoSettings,

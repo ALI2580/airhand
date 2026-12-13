@@ -507,6 +507,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     override fun onCapturedPointerEvent(e: MotionEvent): Boolean {
         if (!interactive) return false
+        if (touchpadScroll(e)) return true
         if (e.actionMasked == MotionEvent.ACTION_SCROLL) {
             scroll(e)
             return true
@@ -598,6 +599,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!interactive) return false
+        if (touchpadScroll(e)) return true
         val fromMouse = e.isFromSource(InputDevice.SOURCE_MOUSE)
         if (fromMouse) swipeWheel.pointerAt(e.x, e.y)
         // 先认被系统改成滑动的滚轮：编辑方案时也不能拿它拖按钮
@@ -751,6 +753,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
         // 平板自带触控板（Android 12+ 报 SOURCE_TOUCHPAD）不在 POINTER 类里：
         // 以前双指滚动的 ACTION_SCROLL 被入口直接挡掉，这里把它放进来（[scroll]）
+        if (interactive && touchpadScroll(e)) return true
         val touchpad = e.isFromSource(InputDevice.SOURCE_TOUCHPAD)
         if (!interactive || !(e.isFromSource(InputDevice.SOURCE_CLASS_POINTER) || touchpad)) return super.onGenericMotionEvent(e)
         // 鼠标指针停在哪（编辑方案时也记着）：被系统改成滑动的滚轮从这里开始
@@ -766,7 +769,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
                 }
             }
             MotionEvent.ACTION_SCROLL -> {
-                scroll(e, fromTouchpad = touchpad)
+                scroll(e)
                 return true
             }
         }
@@ -793,12 +796,25 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         gestures.touchScrollFling = fling
     }
 
-    /** 触控板双指滚动的滚动轴按像素报（鼠标滚轮是格数）：按“滚一行多少像素”换算成格 */
-    private val scrollLinePx = ViewConfiguration.get(context).scaledVerticalScrollFactor.coerceAtLeast(1f)
+    // 普通 ACTION_SCROLL 的轴以格为单位。双指手势另有像素轴，可能被系统分派为鼠标移动。
+    private fun scroll(e: MotionEvent) =
+        wheelBy(e.getAxisValue(MotionEvent.AXIS_HSCROLL), e.getAxisValue(MotionEvent.AXIS_VSCROLL), e.eventTime)
 
-    private fun scroll(e: MotionEvent, fromTouchpad: Boolean = false) {
-        val f = if (fromTouchpad) 1f / scrollLinePx else 1f
-        wheelBy(e.getAxisValue(MotionEvent.AXIS_HSCROLL) * f, e.getAxisValue(MotionEvent.AXIS_VSCROLL) * f, e.eventTime)
+    private fun touchpadScroll(e: MotionEvent): Boolean {
+        if (Build.VERSION.SDK_INT < 34 || e.actionMasked == MotionEvent.ACTION_SCROLL ||
+            e.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
+        ) return false
+        if (editor != null) return true
+        val config = ViewConfiguration.get(context)
+        val sx = config.scaledHorizontalScrollFactor.coerceAtLeast(1f)
+        val sy = config.scaledVerticalScrollFactor.coerceAtLeast(1f)
+        val ax = MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE
+        val ay = MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE
+        for (i in 0 until e.historySize) {
+            wheelBy(e.getHistoricalAxisValue(ax, i) / sx, -e.getHistoricalAxisValue(ay, i) / sy, e.getHistoricalEventTime(i))
+        }
+        wheelBy(e.getAxisValue(ax) / sx, -e.getAxisValue(ay) / sy, e.eventTime)
+        return true
     }
 
     /** 滚轮滚了 [h] / [v] 格（AXIS_HSCROLL / AXIS_VSCROLL，向右 / 向上为正），[t] 是事件的时间 */

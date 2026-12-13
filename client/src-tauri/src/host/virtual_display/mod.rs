@@ -50,6 +50,8 @@ mod manager;
 mod plan;
 #[cfg(windows)]
 mod topology;
+#[cfg(windows)]
+mod viewport;
 
 use std::collections::HashSet;
 use std::sync::{Condvar, LazyLock, Mutex};
@@ -108,6 +110,7 @@ struct Hub {
 struct Wanted {
     /// 有哪些会话
     sessions: HashSet<u64>,
+    follow: Option<(u64, Mode)>,
     /// 打开了防窥的会话
     holders: HashSet<u64>,
     /// 打开防窥的会话都结束了：接着开着，直到 [`release_privacy`]（最多到这个时刻，见模块说明）
@@ -210,6 +213,7 @@ fn fail(detail: String) {
     let mut w = HUB.wants.lock().unwrap();
     w.holders.clear();
     w.linger = None;
+    w.follow = None;
     w.failed = Some(detail);
     publish(&w);
 }
@@ -231,6 +235,9 @@ pub fn join(session_id: u64) -> Lease {
     let privacy = curtain::usable();
     let mut w = HUB.wants.lock().unwrap();
     w.sessions.insert(session_id);
+    if w.sessions.len() > 1 {
+        w.follow = None;
+    }
     w.idle_since = None;
     w.usable = usable;
     #[cfg(target_os = "macos")]
@@ -256,6 +263,40 @@ pub fn join(session_id: u64) -> Lease {
 }
 
 impl Lease {
+    pub fn can_follow(&self) -> bool {
+        let w = HUB.wants.lock().unwrap();
+        cfg!(windows) && w.usable && w.running && allowed() && w.sessions.len() == 1
+    }
+
+    pub fn follow(&self, viewport: Option<[u16; 2]>) {
+        #[cfg(not(windows))]
+        let _ = viewport;
+        #[cfg(windows)]
+        {
+            let mut w = HUB.wants.lock().unwrap();
+            if !w.sessions.contains(&self.session_id) || w.sessions.len() != 1 {
+                return;
+            }
+            let request = viewport
+                .filter(|_| w.usable && w.running && allowed())
+                .and_then(viewport::closest)
+                .map(|(width, height)| {
+                    (
+                        self.session_id,
+                        Mode {
+                            width,
+                            height,
+                            hz: 60,
+                        },
+                    )
+                });
+            if w.follow != request {
+                w.follow = request;
+                w.poke();
+            }
+        }
+    }
+
     /// 控制端打开 / 关闭防窥模式。不能用、不允许时什么也不做（状态里已经说了为什么）
     pub fn set_privacy(&self, on: bool) {
         let mut w = HUB.wants.lock().unwrap();
@@ -304,6 +345,9 @@ impl Drop for Lease {
         let now = Instant::now();
         let mut w = HUB.wants.lock().unwrap();
         w.sessions.remove(&self.session_id);
+        if w.follow.is_some_and(|(owner, _)| owner == self.session_id) {
+            w.follow = None;
+        }
         if w.holders.remove(&self.session_id) && w.holders.is_empty() {
             // 打开防窥的都走了：接着开着，远程控制结束了才关（先锁屏，或者给断线的重连的时间，见 host::ending）
             w.linger = Some(now + PRIVACY_HOLD_MAX);

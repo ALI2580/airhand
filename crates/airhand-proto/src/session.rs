@@ -588,6 +588,9 @@ pub struct HostHello {
     /// 只能看一个
     #[cbor(n(10), default)]
     pub streams: u8,
+    /// Can follow the controller viewport on a session-owned virtual display.
+    #[cbor(n(11), skip_if = "is_false")]
+    pub follow_viewport: bool,
 }
 
 impl HostHello {
@@ -929,6 +932,10 @@ pub struct QualitySettings {
     #[cbor(n(5), skip_if = "is_false")]
     #[serde(default)]
     pub draw_cursor: bool,
+    /// Only sent after a capable host's hello. None restores its normal desktop.
+    #[n(6)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<[u16; 2]>,
 }
 
 /// 默认是 false 的开关不写进线上的数组（光标、介绍里的防窥模式）
@@ -945,6 +952,7 @@ impl Default for QualitySettings {
             adaptive: true,
             codec: Codec::H264,
             draw_cursor: false,
+            viewport: None,
         }
     }
 }
@@ -1373,8 +1381,18 @@ mod tests {
             actions: vec![SystemAction::Unknown(40), SystemAction::Home],
             shown: vec![0],
             streams: 9,
+            follow_viewport: false,
         };
         let back: HostHello = minicbor::decode(&minicbor::to_vec(&hello).unwrap()).unwrap();
+        assert!(!back.follow_viewport);
+        let mut capable = hello.clone();
+        capable.follow_viewport = true;
+        let bytes = minicbor::to_vec(capable).unwrap();
+        assert!(
+            minicbor::decode::<HostHello>(&bytes)
+                .unwrap()
+                .follow_viewport
+        );
         assert_eq!(back.codecs, hello.codecs);
         assert_eq!(back.platform.or_linux(), Platform::Linux);
         assert_eq!(back.actions, hello.actions);
@@ -1477,6 +1495,7 @@ mod tests {
             adaptive: true,
             codec: Codec::AV1,
             draw_cursor: true,
+            viewport: None,
         };
         assert_eq!(
             serde_json::to_value(q).unwrap(),
@@ -1555,5 +1574,22 @@ mod tests {
             serde_json::from_value::<StreamView>(json!({ "display": 2 })).unwrap(),
             StreamView::display(2)
         );
+    }
+
+    #[test]
+    fn viewport_is_optional_and_preserves_cursor() {
+        for draw_cursor in [true, false] {
+            let q = QualitySettings {
+                viewport: Some([3392, 2400]),
+                draw_cursor,
+                ..Default::default()
+            };
+            let wire = minicbor::to_vec(q).unwrap();
+            assert_eq!(minicbor::decode::<QualitySettings>(&wire).unwrap(), q);
+            assert_eq!(
+                serde_json::to_value(q).unwrap()["viewport"],
+                serde_json::json!([3392, 2400])
+            );
+        }
     }
 }

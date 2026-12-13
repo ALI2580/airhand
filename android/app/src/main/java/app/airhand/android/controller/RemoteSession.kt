@@ -92,6 +92,7 @@ class RemoteSession(
     val phase: StateFlow<Phase> = _phase.asStateFlow()
 
     private val saved = app.devices.get(code)
+    val preferredCodec = MutableStateFlow(saved?.codec ?: app.settings.value.codec)
     val hostName = MutableStateFlow(saved?.title() ?: "")
     val hostOs = MutableStateFlow(saved?.hostOs ?: "")
     val hello = MutableStateFlow<HostHello?>(null)
@@ -159,7 +160,7 @@ class RemoteSession(
     var onRumble: ((pad: Int, large: Int, small: Int) -> Unit)? = null
     val quality = MutableStateFlow(
         Preset.of(saved?.preset ?: app.settings.value.preset).quality(
-            Codec.fromWire(saved?.codec ?: app.settings.value.codec)
+            Codec.fromWire(preferredCodec.value)
                 ?.takeIf { it in VideoDecoder.decodable }
                 ?: VideoDecoder.decodable.firstOrNull { it in Codec.PRIORITY } ?: Codec.H264,
         ),
@@ -167,6 +168,25 @@ class RemoteSession(
 
     /** 这台设备的画面怎么放进屏幕（按设备记住；会话菜单里换，[setScaleMode]） */
     val scaleMode = MutableStateFlow(ScaleMode.of(saved?.scale))
+    val followViewport = MutableStateFlow(saved?.followViewport == true)
+    @Volatile private var viewportSize: Pair<Int, Int>? = null
+    private var resizeJob: Job? = null
+
+    fun resizeViewport(width: Int, height: Int) {
+        resizeJob?.cancel()
+        if (width !in 240..16384 || height !in 240..16384) return
+        resizeJob = scope.launch {
+            delay(350)
+            viewportSize = width to height
+            if (followViewport.value) refreshSettings()
+        }
+    }
+
+    fun setFollowViewport(enabled: Boolean) {
+        followViewport.value = enabled
+        app.devices.setFollowViewport(code, enabled)
+        refreshSettings()
+    }
 
     private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
@@ -280,6 +300,8 @@ class RemoteSession(
                     break
                 }
                 val h = client.handle()
+                // Re-negotiate before requesting any display changes on each connection.
+                hello.value = null
                 val settings = currentSettings()
                 sentSettings = settings
                 // 开始时的画质和要不要声音在端到端握手里就告诉对方：它一开始就按这个建编码器
@@ -498,6 +520,7 @@ class RemoteSession(
                     codecs = codecs,
                     platform = OsKind.fromWire(e.optString("platform")),
                     touch = e.optBoolean("touch"),
+                    followViewport = e.optBoolean("followViewport"),
                     actions = e.optJSONArray("actions").strings().mapNotNull { SystemAction.fromWire(it) },
                 )
                 hello.value = h
@@ -634,7 +657,8 @@ class RemoteSession(
     }
 
     private fun currentSettings(): Quality {
-        val q = quality.value.let { it.copy(maxShort = decodableMaxShort(it)) }
+        val size = viewportSize.takeIf { followViewport.value && hello.value?.followViewport == true }
+        val q = quality.value.let { it.copy(maxShort = decodableMaxShort(it), viewport = size) }
         return if (background) q.copy(fps = BACKGROUND_FPS) else q
     }
 
@@ -703,19 +727,14 @@ class RemoteSession(
     /** 菜单里选预设：这次生效，并且按设备记住（下次连这台还是它，和桌面控制台的 rememberQuality 一样） */
     fun applyPreset(p: Preset) {
         setQuality(p.quality(quality.value.codec))
-        rememberQuality()
+        app.devices.setQuality(code, p.id, app.devices.get(code)?.codec)
     }
 
     /** 菜单里点编码格式：这次生效，并且按设备记住（对方不支持时握手后的自动选择照旧退而求其次） */
     fun applyCodec(c: Codec) {
         setQuality(quality.value.copy(codec = c))
-        rememberQuality()
-    }
-
-    /** 把现在会话的画质 / 编码记到这台设备（只由用户点菜单触发；自动降级不记，免得临时情况盖掉用户的选择） */
-    private fun rememberQuality() {
-        val q = quality.value
-        app.devices.setQuality(code, Preset.match(q)?.id ?: saved?.preset, q.codec.wire)
+        preferredCodec.value = c.wire
+        app.devices.setQuality(code, app.devices.get(code)?.preset, c.wire)
     }
 
     /** 画面缩放方式（完整显示 / 铺满 / 拉伸）：立刻重排画面，并按设备记住 */
@@ -749,13 +768,14 @@ class RemoteSession(
     /** 要用的格式：这台设备记住的 > 设置里选的（双方都支持时），否则双方都支持的压缩率最高的 */
     private fun pickCodec(host: List<Codec>): Codec {
         val usable = usableCodecs(host)
-        val preferred = Codec.fromWire(saved?.codec ?: app.settings.value.codec)
+        val preferred = Codec.fromWire(preferredCodec.value)
         return preferred?.takeIf { it in usable } ?: usable.firstOrNull() ?: Codec.H264
     }
 
-    /** 选编码格式（null = 自动）：记进设置，以后的会话（包括重连）也用它 */
+    /** TV 的自动或手动偏好只作用于当前设备。 */
     fun setCodec(c: Codec?) {
-        app.updateSettings { it.copy(codec = c?.wire ?: "") }
+        preferredCodec.value = c?.wire ?: ""
+        app.devices.setQuality(code, app.devices.get(code)?.preset, preferredCodec.value)
         val host = hello.value?.codecs ?: return
         val next = pickCodec(host)
         if (quality.value.codec != next) setQuality(quality.value.copy(codec = next))

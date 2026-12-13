@@ -1,20 +1,20 @@
-# fork 定制发布：只打 Android APK（外加单元测试）。
+# fork 定制发布：Android APK 和 Windows x64 安装包。
 #
 #   git tag -a pp-v0.4.3-rc.1 -m "pp 0.4.3-rc.1" && git push origin pp-v0.4.3-rc.1
 #
 # 上游 release.yml 的 tag 模式是 v*（且 macos/ios 依赖自建的 xcode-27 runner，fork 上会永远排队），
 # 这里用 pp-v* 触发、互不干扰，也不改动上游那份文件。
 # 版本号取 tag 去掉 pp- 前缀：pp-v0.4.3-rc.1 → 0.4.3-rc.1，versionCode 照上游规则算（40301）。
-# pp 的包一律标 Pre-release；自动更新读的是本仓库的 Releases（AIRHAND_UPDATE_REPO = 本仓库），
+# 含 -rc. 的标签标 Pre-release；自动更新读的是本仓库的 Releases（AIRHAND_UPDATE_REPO = 本仓库），
 # 和上游官方包互不影响。覆盖安装要求每次同一个密钥：见下面的 ANDROID_KEYSTORE_* Secrets。
 #
 # 需要配置（Settings → Secrets and variables → Actions）：
 #   Variables（可选）：AIRHAND_SERVER / AIRHAND_SERVER_FP   内置中转服务器地址和证书指纹；
 #                      不配置时用 android/app/build.gradle.kts 里的默认值（装上后也可以在设置里改）
-#   Secrets（可选）： ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD /
+#   Secrets（必填）： ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD /
 #                      ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
-#                      不配置时用一次性的调试密钥签名（每次发版签名都不同，装不上覆盖旧版本）
-name: Release (fork, Android)
+#                      使用同一发布证书，缺失时终止构建。
+name: Release (fork, Android + Windows)
 
 on:
   push:
@@ -22,7 +22,7 @@ on:
       - "pp-v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-fork-${{ github.ref_name }}
@@ -131,7 +131,8 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "AIRHAND_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           else
-            echo "::warning::Secret ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway debug key and can't be installed over earlier releases"
+            echo "::error::Missing Android release key"
+            exit 1
           fi
 
       - name: Build
@@ -148,6 +149,8 @@ jobs:
           mkdir -p dist
           cp android/app/build/outputs/apk/release/*.apk "dist/Airhand_${VERSION}_android.apk"
           rm -f "$RUNNER_TEMP/release.jks"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/*.apk > "$RUNNER_TEMP/certs.txt"
+          grep -Fiq 'certificate SHA-256 digest: ce9a4cd2bbb443ac489fc2838324a7da8de000d99966365c38f4b2372266709a' "$RUNNER_TEMP/certs.txt"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -156,9 +159,76 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  protocol:
+    name: Protocol and viewport tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked -p airhand-proto
+      - name: Virtual display modes
+        working-directory: client/src-tauri/src/host/virtual_display
+        run: |
+          echo 'mod viewport;' > mode_tests.rs
+          rustc --edition 2024 --test mode_tests.rs -o "$RUNNER_TEMP/modes"
+          "$RUNNER_TEMP/modes"
+
+  windows:
+    name: Windows x64
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # OpenH264 的 x86 汇编优化（软件编码回退时用）；装不上只是少了汇编，不影响构建
+      - name: Install NASM
+        run: |
+          if choco install nasm -y --no-progress; then
+            echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          else
+            echo "::warning::NASM is unavailable: OpenH264 is built without assembly"
+          fi
+
+      - name: Set version
+        run: node .github/scripts/set-version.mjs "$VERSION"
+
+      # 打包之前 tauri build 会下载手柄驱动 usbip-win2 的安装程序、核对 SHA-256，打进安装包（tauri.windows.conf.json 的
+      # beforeBundleCommand，见 client/src-tauri/windows/usbip/README.md）；CI 里下载不了就失败
+      - name: Build
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npx tauri build
+
+      - name: Collect
+        run: |
+          mkdir -p dist
+          cp client/src-tauri/target/release/bundle/nsis/*-setup.exe "dist/Airhand_${VERSION}_windows-x64-setup.exe"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Publish
-    needs: [prepare, android]
+    permissions:
+      contents: write
+    needs: [prepare, android, windows, protocol]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -169,13 +239,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: android
+          merge-multiple: true
           path: dist
 
       - name: Checksums
         working-directory: dist
         run: |
-          sha256sum * > SHA256SUMS.txt
+          sha256sum "Airhand_${VERSION}_android.apk" "Airhand_${VERSION}_windows-x64-setup.exe" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Release notes
@@ -183,12 +253,14 @@ jobs:
           v="$VERSION"
           url="https://github.com/$GH_REPO/releases/download/$TAG"
           cat > notes.md <<EOF
-          ## pp 定制版（基于上游 $v）
+          ## Airhand PP $v
 
-          - 画质预设 / 编码格式按设备记住，下次连接自动恢复（对齐桌面端，上游 issue #201 的诉求）
-          - 手机 / 平板会话菜单新增「画面缩放」：完整显示 / 铺满（裁边）/ 拉伸，按设备记住
+          - 手机和平板支持按设备记住画质、编码、缩放以及跟随本机比例。修复触控板双指滚动。
+          - 开启「视频与画面 → 跟随本机比例」后，Windows 临时只显示虚拟桌面，本地屏幕将熄屏。旋转设备可切换比例，关闭或断开后恢复。需要本版 Windows 被控端和 Airhand 虚拟显示器驱动，旧版被控端回退为本地裁边铺满。
+          - Android 和 Windows 识别 pp 更新标签。旧版请先手动安装，后续接收测试版请在设置中选择预发布通道。
+          - 已知限制：尚未完成平板触控板及 Windows 虚拟显示器实机验收，UU 相关的周期性黑屏本版未处理。
 
-          [APK]($url/Airhand_${v}_android.apk) · 校验和: [SHA256SUMS.txt]($url/SHA256SUMS.txt)
+          [Android APK]($url/Airhand_${v}_android.apk) · [Windows x64]($url/Airhand_${v}_windows-x64-setup.exe) · [SHA256SUMS.txt]($url/SHA256SUMS.txt)
           EOF
           cat notes.md
 
@@ -197,5 +269,6 @@ jobs:
         run: |
           gh release create "$TAG" --draft \
             --title "Airhand $VERSION (pp)" --notes-file notes.md \
-            "dist/Airhand_${VERSION}_android.apk" "dist/SHA256SUMS.txt"
-          gh release edit "$TAG" --draft=false --prerelease=true
+            "dist/Airhand_${VERSION}_android.apk" "dist/Airhand_${VERSION}_windows-x64-setup.exe" "dist/SHA256SUMS.txt"
+          if [[ "$VERSION" == *-rc.* ]]; then pre=true; else pre=false; fi
+          gh release edit "$TAG" --draft=false --prerelease="$pre"

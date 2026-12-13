@@ -53,15 +53,20 @@ fn run() {
     let mut mode = Mode::default();
     // 这次启用之后已经把虚拟显示器换成了 `mode`
     let mut mode_set = false;
+    let mut last_follow = None;
     loop {
         let now = Instant::now();
-        let (wants, stopping) = {
+        let (wants, stopping, follow) = {
             let w = HUB.wants.lock().unwrap();
             let wants = Wants {
                 privacy: w.privacy(now),
                 sessions: w.sessions(now),
             };
-            (wants, w.stopping)
+            let follow = w
+                .follow
+                .map(|(_, mode)| mode)
+                .filter(|_| !w.stopping && !wants.privacy && super::allowed());
+            (wants, w.stopping, follow)
         };
         // 要退出了：什么都不要了，恢复原样
         let wants = if stopping { Wants::default() } else { wants };
@@ -102,18 +107,39 @@ fn run() {
         {
             mode = m;
         }
-        let step = plan.step(wants, &facts, now);
+        // Use the existing reversible display isolation plan, without starting the
+        // privacy input blocker. A real privacy request takes precedence.
+        if follow != last_follow {
+            mode_set = false;
+            last_follow = follow;
+        }
+        let desired = follow.unwrap_or(mode);
+        let isolate = wants.privacy || follow.is_some();
+        let step = plan.step(
+            Wants {
+                privacy: isolate,
+                ..wants
+            },
+            &facts,
+            now,
+        );
         let mut busy = true;
         match step {
             Step::Idle => {
                 busy = false;
                 failures = 0;
                 if facts.virtual_active && !mode_set {
-                    match topology::apply_mode(mode) {
-                        Ok(true) => mode_set = true,
+                    match topology::apply_mode(desired) {
+                        Ok(true) => {
+                            mode_set = true;
+                            bump();
+                        }
                         Ok(false) => {}
                         Err(e) => {
                             info!("{e:#}");
+                            if follow.is_some() {
+                                fail("could not apply the requested virtual display mode".into());
+                            }
                             mode_set = true;
                         }
                     }
@@ -122,16 +148,20 @@ fn run() {
             Step::Wait => {
                 // 不是这里启用的（进程启动之前就启用着）：从现在算起
                 let since = *enabled_at.get_or_insert(now);
-                if wants.privacy && now.duration_since(since) > APPEAR {
+                if isolate && now.duration_since(since) > APPEAR {
                     // 看得出是没出来，还是出来了没认出来（#50）
                     info!("displays: {}", topology::describe());
                     fail("the virtual display didn't show up".into());
                 }
             }
             Step::Enable => {
-                info!(?mode, "enabling the virtual display");
-                if let Err(e) = device::write_settings(mode) {
+                info!(?desired, "enabling the virtual display");
+                if let Err(e) = device::write_settings(desired) {
                     warn!("{e:#}");
+                    if follow.is_some() {
+                        fail("could not prepare virtual display modes".into());
+                        continue;
+                    }
                 }
                 match device::set_enabled(true) {
                     Ok(()) => {
@@ -141,7 +171,7 @@ fn run() {
                     }
                     Err(e) => {
                         warn!("{e:#}");
-                        if wants.privacy {
+                        if isolate {
                             fail(crate::host::capture::wire_detail(&e));
                         }
                     }
@@ -163,7 +193,7 @@ fn run() {
             // 停用刚失败过：等着再试（要退出了也等：不然虚拟显示器就留在桌面上了）
             Step::Backoff => {}
             Step::Isolate => {
-                info!("privacy mode: only the virtual display stays on the desktop");
+                info!(?follow, "switching to the virtual display");
                 // 先记下来：改到一半进程没了，下次启动按它恢复
                 device::set_isolated(true);
                 // 连着好几次都没改成（报错，或者改完了 Windows 又把本机的显示器放回了桌面）：算失败

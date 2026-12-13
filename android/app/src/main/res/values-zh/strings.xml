@@ -623,4 +623,7 @@
     <string name="tv_scale_fit">完整显示</string>
     <string name="tv_scale_fill">铺满（裁掉边缘）</string>
     <string name="tv_scale_stretch">拉伸全屏</string>
+    <string name="follow_viewport">跟随本机比例</string>
+    <string name="follow_viewport_desc">Windows 会临时切到比例相近的虚拟屏，本地显示器将熄屏。关闭开关或断开后恢复。</string>
+    <string name="follow_viewport_fallback">对方暂不支持切换虚拟屏，开启后在本机裁边铺满。</string>
 </resources>

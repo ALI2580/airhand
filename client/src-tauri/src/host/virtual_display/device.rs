@@ -186,18 +186,7 @@ pub(super) fn set_isolated(on: bool) {
 }
 
 /// 常见的分辨率：想要的那个之外也给 Windows 几个可选的（控制端在显示设置里换分辨率）
-const COMMON: [(u32, u32); 10] = [
-    (1920, 1080),
-    (2560, 1440),
-    (3840, 2160),
-    (1366, 768),
-    (1280, 720),
-    (1600, 900),
-    (1920, 1200),
-    (2560, 1600),
-    (1280, 800),
-    (3440, 1440),
-];
+use super::viewport::MODES;
 
 /// 设置文件的内容：一个显示器，`mode` 排第一（首选），再加上几个常见的分辨率（都是 60 Hz）。
 /// 不写全局的刷新率：驱动会把它们和每个分辨率组合一遍，和单独写的重复
@@ -208,7 +197,7 @@ pub(super) fn settings_xml(mode: Mode) -> String {
         rates.push(60);
     }
     list.push((mode.width, mode.height, rates));
-    for (w, h) in COMMON {
+    for (w, h) in MODES.into_iter().flat_map(|(w, h)| [(w, h), (h, w)]) {
         if !list.iter().any(|(lw, lh, _)| (*lw, *lh) == (w, h)) {
             list.push((w, h, vec![60]));
         }
@@ -552,7 +541,7 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(xml.matches("<width>").count(), COMMON.len());
+        assert_eq!(xml.matches("<width>").count(), 2 * MODES.len() - 1);
         assert!(!xml.contains("g_refresh_rate"));
         assert!(xml.contains("<count>1</count>"));
         // XML 注释里不能有 --
@@ -560,7 +549,7 @@ mod tests {
         let plain = settings_xml(Mode::default());
         assert_eq!(
             plain.matches("<refresh_rate>60</refresh_rate>").count(),
-            COMMON.len()
+            2 * MODES.len() - 1
         );
     }
 }

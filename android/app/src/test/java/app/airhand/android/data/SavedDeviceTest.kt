@@ -22,7 +22,8 @@ class SavedDeviceTest {
         assertEquals(null, old.preset)
         assertEquals(null, old.codec)
         assertEquals(null, old.scale)
-        val d = old.copy(preset = "hd", codec = "h265", scale = "fill")
+        assertEquals(false, old.followViewport)
+        val d = old.copy(preset = "hd", codec = "h265", scale = "fill", followViewport = true)
         assertEquals(d, SavedDevice.parse(d.toJson()))
     }
 }

@@ -305,6 +305,7 @@ data class SavedDevice(
     val codec: String? = null,
     /** 这台设备的画面怎么放进屏幕（`ScaleMode.id`）；null 表示完整显示 */
     val scale: String? = null,
+    val followViewport: Boolean = false,
 ) {
     fun title(): String = alias?.takeIf { it.isNotBlank() } ?: hostName.takeIf { it.isNotBlank() } ?: ""
 
@@ -320,6 +321,7 @@ data class SavedDevice(
         .put("preset", preset ?: JSONObject.NULL)
         .put("codec", codec ?: JSONObject.NULL)
         .put("scale", scale ?: JSONObject.NULL)
+        .put("followViewport", followViewport)
 
     companion object {
         fun parse(o: JSONObject) = SavedDevice(
@@ -334,6 +336,7 @@ data class SavedDevice(
             preset = o.optStringOrNull("preset"),
             codec = o.optStringOrNull("codec"),
             scale = o.optStringOrNull("scale"),
+            followViewport = o.optBoolean("followViewport"),
         )
     }
 }
@@ -394,6 +397,11 @@ class DeviceStore(context: Context) {
     @Synchronized
     fun setScale(code: String, scale: String?) {
         set(_flow.value.map { if (it.code == code) it.copy(scale = scale) else it })
+    }
+
+    @Synchronized
+    fun setFollowViewport(code: String, enabled: Boolean) {
+        set(_flow.value.map { if (it.code == code) it.copy(followViewport = enabled) else it })
     }
 
     @Synchronized
