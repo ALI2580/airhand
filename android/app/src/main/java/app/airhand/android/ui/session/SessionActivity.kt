@@ -319,7 +319,8 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         if (e.keyCode == KeyEvent.KEYCODE_Q && e.isCtrlPressed && e.isAltPressed && e.isShiftPressed) {
             app.updateSettings { it.copy(captureSystemKeys = false) }
             keyboard.releaseKeys()
-            return false
+            // 吃掉：这是本机的逃生组合，不该再当成 Ctrl+Alt+Shift+Q 发给对方
+            return e.action == KeyEvent.ACTION_DOWN || e.action == KeyEvent.ACTION_UP
         }
         if (gamepads?.key(e) == true) return true
         // 复用画面那套映射：粘滞修饰键、按着的键、Ctrl↔⌘ 互换、返回 / 音量留给本机，全都一致

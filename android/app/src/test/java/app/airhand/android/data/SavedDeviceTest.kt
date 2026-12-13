@@ -42,6 +42,24 @@ class SavedDeviceTest {
         assertEquals(0, SavedDevice.parse(native.toJson()).quality?.maxShort)
     }
 
+    /**
+     * 「没记过」和「明确选了自动」是两回事：null 用设置里的默认，空字符串是用户在这台设备上选的自动。
+     * 混了的话全局偏好会把用户选的自动盖掉。
+     */
+    @Test
+    fun explicitAutoCodecIsDistinctFromNeverRecorded() {
+        val never = SavedDevice.parse(JSONObject().put("code", "482913"))
+        assertNull(never.codec)
+
+        val auto = never.copy(codec = "")
+        val back = SavedDevice.parse(auto.toJson())
+        assertEquals("", back.codec)
+        assertNull(Codec.fromWire(back.codec))
+
+        val picked = never.copy(codec = Codec.H265.wire)
+        assertEquals(Codec.H265, Codec.fromWire(SavedDevice.parse(picked.toJson()).codec))
+    }
+
     /** 存下来的画质越界（换了版本、手改过存档）就当没记过，退回设置里的默认 */
     @Test
     fun outOfRangeQualityFallsBackToDefault() {

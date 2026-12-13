@@ -797,8 +797,11 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (editor != null) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> {
-                // 触控板的 hover 不驱动指针：跟手的那份由系统合成的鼠标事件负责，重复发会双倍移动
-                if (!e.isFromSource(InputDevice.SOURCE_TOUCHPAD)) {
+                // 有的厂商栈会同时派发触控板 hover 和合成的鼠标事件，两份都发指针会双倍移动。
+                // AOSP 的触控板 hover 带的是 SOURCE_MOUSE（不是 TOUCHPAD），走不到这里；
+                // 只在 Android 14+（手势分类那套栈）才跳过，免得别的栈上指针完全不动。
+                val touchpadHover = Build.VERSION.SDK_INT >= 34 && e.isFromSource(InputDevice.SOURCE_TOUCHPAD)
+                if (!touchpadHover) {
                     moveMouse(e)
                     return true
                 }
@@ -844,12 +847,15 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (Build.VERSION.SDK_INT < 34 || e.actionMasked == MotionEvent.ACTION_SCROLL ||
             e.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
         ) return false
+        val ax = MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE
+        val ay = MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE
+        // 有的栈打了两指滑动的分类却不带手势轴（旧 inputflinger 跑在 14+）：
+        // 认下来也滚不动，反而把事件吃掉，这时放行让原来的路处理
+        if (e.historySize == 0 && e.getAxisValue(ax) == 0f && e.getAxisValue(ay) == 0f) return false
         if (editor != null) return true
         val config = ViewConfiguration.get(context)
         val sx = config.scaledHorizontalScrollFactor.coerceAtLeast(1f)
         val sy = config.scaledVerticalScrollFactor.coerceAtLeast(1f)
-        val ax = MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE
-        val ay = MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE
         for (i in 0 until e.historySize) {
             wheelBy(e.getHistoricalAxisValue(ax, i) / sx, -e.getHistoricalAxisValue(ay, i) / sy, e.getHistoricalEventTime(i))
         }

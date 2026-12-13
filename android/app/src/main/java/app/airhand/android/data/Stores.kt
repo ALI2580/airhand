@@ -361,7 +361,11 @@ data class SavedDevice(
      * 握手后的自动降级、放大时的临时分辨率不写进来。编码偏好单独存（[codec]），免得把协商结果当成偏好。
      */
     val quality: Quality? = null,
-    /** 这台设备偏好的编码格式（`Codec.wire`）；null 表示自动（双方都支持的压缩率最高的） */
+    /**
+     * 这台设备偏好的编码格式（`Codec.wire`）。
+     * null = 没记过，用设置里的默认；空字符串 = 用户在这台设备上明确选了「自动」。
+     * 两者不能混：混了的话用户选的「自动」会被全局偏好盖掉。
+     */
     val codec: String? = null,
     /** 这台设备的画面怎样放进屏幕（`ScaleMode.id`）；null 表示完整显示 */
     val scale: String? = null,
@@ -458,23 +462,24 @@ class DeviceStore(context: Context) {
         set(_flow.value.map { if (it.code == code) it.copy(swapCtrlCommand = on) else it })
     }
 
+    /**
+     * 改一台设备的记录。还没入库时（握手前就在会话菜单里改了）先建一条，
+     * 否则用户的选择只留在内存里、重连就丢了。
+     */
+    @Synchronized
+    private fun patch(code: String, f: (SavedDevice) -> SavedDevice) {
+        val old = get(code)
+        set(_flow.value.filter { it.code != code } + f(old ?: SavedDevice(code)))
+    }
+
     /** 会话菜单里改了画质：记住这台设备的（和桌面控制台一样按设备记，见 [SavedDevice.quality]） */
-    @Synchronized
-    fun setQuality(code: String, q: Quality) {
-        set(_flow.value.map { if (it.code == code) it.copy(quality = q) else it })
-    }
+    fun setQuality(code: String, q: Quality) = patch(code) { it.copy(quality = q) }
 
-    /** 会话菜单里选了编码格式；null = 自动 */
-    @Synchronized
-    fun setCodec(code: String, wire: String?) {
-        set(_flow.value.map { if (it.code == code) it.copy(codec = wire) else it })
-    }
+    /** 会话菜单里选了编码格式；空字符串 = 自动（双方都支持的压缩率最高的），见 [SavedDevice.codec] */
+    fun setCodec(code: String, wire: String) = patch(code) { it.copy(codec = wire) }
 
-    /** 会话菜单里改了画面缩放；null = 完整显示 */
-    @Synchronized
-    fun setScale(code: String, mode: ScaleMode?) {
-        set(_flow.value.map { if (it.code == code) it.copy(scale = mode?.id) else it })
-    }
+    /** 会话菜单里改了画面缩放 */
+    fun setScale(code: String, mode: ScaleMode) = patch(code) { it.copy(scale = mode.id) }
 
     @Synchronized
     fun delete(code: String) = set(_flow.value.filter { it.code != code })

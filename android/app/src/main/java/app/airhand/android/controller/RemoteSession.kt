@@ -790,7 +790,8 @@ class RemoteSession(
     @Synchronized
     fun setCodec(c: Codec?) {
         preferredCodec.value = c?.wire ?: ""
-        app.devices.setCodec(code, c?.wire)
+        // 空字符串 = 这台设备明确选了「自动」；null 才是「没记过、用设置里的」
+        app.devices.setCodec(code, c?.wire ?: "")
         if (c != null) selection.retry(c)
         decoderFailure.value = null
         negotiate(hello.value?.codecs ?: Codec.PRIORITY)
