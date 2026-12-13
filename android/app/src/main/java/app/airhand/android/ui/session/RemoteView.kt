@@ -518,6 +518,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     override fun onCapturedPointerEvent(e: MotionEvent): Boolean {
         if (!interactive) return false
+        if (touchpadScroll(e)) return true
         if (e.actionMasked == MotionEvent.ACTION_SCROLL) {
             scroll(e)
             return true
@@ -609,6 +610,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!interactive) return false
+        if (touchpadScroll(e)) return true
         val fromMouse = e.isFromSource(InputDevice.SOURCE_MOUSE)
         if (fromMouse) swipeWheel.pointerAt(e.x, e.y)
         // 先认被系统改成滑动的滚轮：编辑方案时也不能拿它拖按钮
@@ -760,6 +762,9 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        // 平板自带触控板的双指手势：Android 14+ 可能不带 ACTION_SCROLL，而是被分类成两指滑动、
+        // 用像素轴派发（甚至走触摸 / 捕获指针那条路），先认它（[touchpadScroll]）
+        if (interactive && touchpadScroll(e)) return true
         if (!interactive || !e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
         // 鼠标指针停在哪（编辑方案时也记着）：被系统改成滑动的滚轮从这里开始
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) swipeWheel.pointerAt(e.x, e.y)
@@ -767,8 +772,11 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (editor != null) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> {
-                moveMouse(e)
-                return true
+                // 触控板的 hover 不驱动指针：跟手的那份由系统合成的鼠标事件负责，重复发会双倍移动
+                if (!e.isFromSource(InputDevice.SOURCE_TOUCHPAD)) {
+                    moveMouse(e)
+                    return true
+                }
             }
             MotionEvent.ACTION_SCROLL -> {
                 scroll(e)
@@ -798,8 +806,31 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         gestures.touchScrollFling = fling
     }
 
+    // 普通 ACTION_SCROLL 的轴以格为单位。双指手势另有像素轴，可能被系统分派为鼠标移动。
     private fun scroll(e: MotionEvent) =
         wheelBy(e.getAxisValue(MotionEvent.AXIS_HSCROLL), e.getAxisValue(MotionEvent.AXIS_VSCROLL), e.eventTime)
+
+    /**
+     * 平板自带触控板的双指滚动（Android 14+）：系统把它分类成两指滑动，用像素轴
+     * `AXIS_GESTURE_SCROLL_*_DISTANCE` 派发，可能走触摸、捕获指针或通用事件任一条路，所以三个入口都先过这里。
+     * 像素 ÷ 每行像素换成格，方向 / 速度 / 平滑照旧走 [wheelBy]。返回是否认下了这个事件。
+     */
+    private fun touchpadScroll(e: MotionEvent): Boolean {
+        if (Build.VERSION.SDK_INT < 34 || e.actionMasked == MotionEvent.ACTION_SCROLL ||
+            e.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
+        ) return false
+        if (editor != null) return true
+        val config = ViewConfiguration.get(context)
+        val sx = config.scaledHorizontalScrollFactor.coerceAtLeast(1f)
+        val sy = config.scaledVerticalScrollFactor.coerceAtLeast(1f)
+        val ax = MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE
+        val ay = MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE
+        for (i in 0 until e.historySize) {
+            wheelBy(e.getHistoricalAxisValue(ax, i) / sx, -e.getHistoricalAxisValue(ay, i) / sy, e.getHistoricalEventTime(i))
+        }
+        wheelBy(e.getAxisValue(ax) / sx, -e.getAxisValue(ay) / sy, e.eventTime)
+        return true
+    }
 
     /** 滚轮滚了 [h] / [v] 格（AXIS_HSCROLL / AXIS_VSCROLL，向右 / 向上为正），[t] 是事件的时间 */
     private fun wheelBy(h: Float, v: Float, t: Long) {
