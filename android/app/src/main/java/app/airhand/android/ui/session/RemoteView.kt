@@ -208,13 +208,38 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     override fun surfaceCreated(holder: SurfaceHolder) {
         host.onSurface(holder.surface)
         _videoSurface.value = holder.surface
+        applyFrameRate()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        // 这块 Surface 不再要 high refresh，免得系统一直为它留着高刷
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { holder.surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+        }
         _videoSurface.value = null
         host.onSurface(null)
+    }
+
+    /**
+     * 想要的帧率（画质设置里的 fps）。Android 11 起系统按内容仲裁刷新率，不打提示的话这类应用
+     * 常被压在 60Hz：对方发 120fps 也只刷 60。这里把目标帧率告诉这块 Surface（[applyFrameRate]）。
+     */
+    private var targetFps = 0f
+
+    fun setTargetFps(fps: Int) {
+        val f = fps.coerceIn(0, 240).toFloat()
+        if (f == targetFps) return
+        targetFps = f
+        applyFrameRate()
+    }
+
+    private fun applyFrameRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val s = _videoSurface.value ?: return
+        // 有的设备 / 系统版本不接受这个提示：失败就算了，画面照常显示
+        runCatching { s.setFrameRate(targetFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
     }
 
     fun setVideoSize(w: Int, h: Int) {

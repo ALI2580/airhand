@@ -386,6 +386,7 @@
     <string name="hud_path_relayed">Relayed UDP</string>
     <string name="hud_codec">Codec</string>
     <string name="hud_fps">FPS</string>
+    <string name="hud_display_hz">Display</string>
     <string name="hud_resolution">Resolution</string>
     <string name="hud_bitrate">Bitrate</string>
     <string name="hud_decoder">Decoder</string>

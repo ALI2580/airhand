@@ -120,6 +120,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
+        preferHighRefresh()
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -280,6 +281,22 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     }
 
     /**
+     * 高刷屏：请求当前分辨率下刷新率最高的显示模式。系统默认按内容仲裁刷新率，远程画面这类应用
+     * 常被压在 60Hz，对方发 120fps 也只刷 60。只影响这个窗口在前台的时候，退出会话还原（[onDestroy]）。
+     * 画面本身的目标帧率另外告诉 Surface（[RemoteView.setTargetFps]）。
+     */
+    private fun preferHighRefresh() {
+        @Suppress("DEPRECATION")
+        val d = windowManager.defaultDisplay
+        val cur = d.mode ?: return
+        val best = d.supportedModes
+            .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        if (best.refreshRate <= cur.refreshRate) return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+    }
+
+    /**
      * 不是从界面上离开的（[exit]）却要结束了：在最近任务里把应用划掉了，而进程还活着（例如本机正在被控，前台服务撑着进程）。
      * 这时没人看得到画面、也没处点断开，会话不能留在后台一直连着（对方开着防窥的话一直黑屏、本机的人用不了）：
      * 正常断开，对方马上锁屏、退出防窥。进程直接被杀掉时走不到这里，对方等它断线（见被控端的 ending）。
@@ -288,6 +305,8 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     override fun onDestroy() {
         val s = session
         gamepads?.release()
+        // 不再要求高刷显示模式，交回系统仲裁
+        window.attributes = window.attributes.apply { preferredDisplayModeId = 0 }
         if (s != null && s.onRumble != null) {
             s.onRumble = null
             s.onReleaseAll = null

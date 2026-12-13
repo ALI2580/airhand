@@ -247,6 +247,9 @@ fun PhoneSession(
         view.setCursor(if (extended) cursor.copy(inFrame = true) else cursor)
     }
     LaunchedEffect(mouseLock) { view.mouseLock = mouseLock }
+    // 高刷屏：把画质里的目标帧率告诉画面，系统才不会一直把这块 Surface 压在 60Hz
+    val targetFps by session.quality.collectAsState()
+    LaunchedEffect(targetFps.fps) { view.setTargetFps(targetFps.fps) }
     // 画面缩放按设备记住（会话菜单里改）；电视那边由 setTvScale 的自动裁黑边决定，不走这里
     val scaleMode by session.scaleMode.collectAsState()
     LaunchedEffect(scaleMode) { view.setTvScale(scaleMode) }
@@ -658,6 +661,9 @@ private fun StatsHud(session: RemoteSession) {
     val rtt = st?.rttMs?.let { "${it.roundToInt()} ms" } ?: none
     val jitter = st?.jitterMs?.let { "%.1f ms".format(Locale.US, it) } ?: none
     val stall = st?.let { "%.1f%%".format(Locale.US, it.stallPct) } ?: none
+    // 本机屏幕实际在刷多少：和上面的接收帧率分开看，才知道高刷有没有真的生效
+    val displayHz = LocalView.current.display?.refreshRate?.takeIf { it > 0f }
+        ?.let { "%.0f Hz".format(Locale.US, it) } ?: none
 
     Box(
         Modifier
@@ -674,6 +680,7 @@ private fun StatsHud(session: RemoteSession) {
             HudItem(stringResource(R.string.hud_connection), link)
             HudItem(stringResource(R.string.hud_codec), codec)
             HudItem(stringResource(R.string.hud_fps), fps)
+            HudItem(stringResource(R.string.hud_display_hz), displayHz)
             HudItem(stringResource(R.string.hud_resolution), resolution)
             HudItem(stringResource(R.string.hud_bitrate), bitrate)
             HudItem(stringResource(R.string.hud_decoder), hardware)
