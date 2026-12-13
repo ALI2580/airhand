@@ -21,7 +21,9 @@ on:
     tags:
       - "pp-v*"
   # 手动跑：只构建 + 单测验证，不发 Release（release job 只在 tag 上跑）。
-  # 合并上游之后先用它验一遍，绿了再打 pp-vX.Y.Z-rc.N
+  # 注意 GitHub 的限制：workflow_dispatch 只有在本文件存在于**默认分支**时才能触发。
+  # 本 fork 的默认分支 main 是上游纯镜像、没有这个文件，所以实际验证走 pp-vX.Y.Z-rc.N 标签；
+  # 以后若把默认分支改成 pp，这个入口就能用了。
   workflow_dispatch:
 
 permissions:
