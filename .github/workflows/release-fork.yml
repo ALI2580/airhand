@@ -20,6 +20,9 @@ on:
   push:
     tags:
       - "pp-v*"
+  # 手动跑：只构建 + 单测验证，不发 Release（release job 只在 tag 上跑）。
+  # 合并上游之后先用它验一遍，绿了再打 pp-vX.Y.Z-rc.N
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -51,13 +54,19 @@ jobs:
       - name: Parse tag
         id: meta
         run: |
-          tag="$GITHUB_REF_NAME"
-          v="${tag#pp-}"
-          if [[ ! "$v" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$ ]]; then
-            echo "::error::Tag $tag is not pp-vX.Y.Z or pp-vX.Y.Z-rc.N (e.g. pp-v0.4.3-rc.1)"
-            exit 1
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            # 手动跑的验证构建：用 gradle 里的默认版本号，不打 tag、不发 Release
+            version="$(sed -n 's/^val appVersion = "\(.*\)"$/\1/p' android/app/build.gradle.kts)"
+            echo "::notice::Validation build (no tag), version $version"
+          else
+            tag="$GITHUB_REF_NAME"
+            v="${tag#pp-}"
+            if [[ ! "$v" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$ ]]; then
+              echo "::error::Tag $tag is not pp-vX.Y.Z or pp-vX.Y.Z-rc.N (e.g. pp-v0.4.5-rc.1)"
+              exit 1
+            fi
+            version="${v#v}"
           fi
-          version="${v#v}"
           if [ -n "$AIRHAND_SERVER" ]; then
             fp_digits="$(printf '%s' "$AIRHAND_SERVER_FP" | tr -d ' :\t\r\n')"
             if [[ ! "$fp_digits" =~ ^[0-9A-Fa-f]{64}$ ]]; then
@@ -113,10 +122,7 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
-      # 远程终端的页面用 client/node_modules 里的 xterm.js（和上游一致，见 app/build.gradle.kts 的 terminalAssets）
-      - name: xterm.js
-        working-directory: client
-        run: npm ci --no-audit --no-fund --omit=dev --ignore-scripts
+      # 上游 #215/#219 把远程终端换成原生 Compose，不再需要 client/node_modules 里的 xterm.js
 
       # 上游 CI 没有测试步骤，pp 补上：数据层的回归都在这
       - name: Unit tests
@@ -160,19 +166,13 @@ jobs:
           if-no-files-found: error
 
   protocol:
-    name: Protocol and viewport tests
+    name: Protocol tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked -p airhand-proto
-      - name: Virtual display modes
-        working-directory: client/src-tauri/src/host/virtual_display
-        run: |
-          echo 'mod viewport;' > mode_tests.rs
-          rustc --edition 2024 --test mode_tests.rs -o "$RUNNER_TEMP/modes"
-          "$RUNNER_TEMP/modes"
 
   windows:
     name: Windows x64
@@ -226,6 +226,8 @@ jobs:
 
   release:
     name: Publish
+    # 手动跑的验证构建不发 Release
+    if: github.ref_type == 'tag'
     permissions:
       contents: write
     needs: [prepare, android, windows, protocol]
@@ -255,10 +257,17 @@ jobs:
           cat > notes.md <<EOF
           ## Airhand PP $v
 
-          - 手机和平板支持按设备记住画质、编码、缩放以及跟随本机比例。修复触控板双指滚动。
-          - 开启「视频与画面 → 跟随本机比例」后，Windows 临时只显示虚拟桌面，本地屏幕将熄屏。旋转设备可切换比例，关闭或断开后恢复。需要本版 Windows 被控端和 Airhand 虚拟显示器驱动，旧版被控端回退为本地裁边铺满。
+          基于上游 v0.4.5-rc.1 之后的 main 重建，自研功能改为薄补丁，与上游差距大幅缩小。
+
+          - 跟上上游：画质可手动编辑帧率（最高 120）、短边（含 4K / 原画）、码率；原生多标签终端、AV1 失败自动恢复、TV 自动裁黑边、应用内语言切换、Windows 窗口模式转发系统快捷键等。
+          - 按设备记住画质 / 编码 / 画面缩放：手调的自定义值也记得住，下次连这台设备直接恢复（上游只存全局一份）。
+          - 手机 / 平板会话菜单新增画面缩放三档（完整显示 / 铺满 / 拉伸）。
+          - 高刷屏：向系统请求高刷显示模式与目标帧率，状态浮窗新增「屏幕刷新」便于确认是否真的生效。
+          - 设置 → 键盘新增「捕获系统快捷键」：外接键盘的 Alt+Tab / Win 等发给对方而不触发本机，需要开启无障碍服务；Ctrl+Alt+Shift+Q 随时关掉。
+          - 平板自带触控板双指滚动（Android 14+ 手势分类路径）。
+          - 满屏无黑边改用上游原生的「扩展屏 + 匹配本机屏幕」：连接前选扩展屏模式即可，分辨率按本机屏幕物理像素。注意扩展屏是**加一块屏**，本机物理屏保持点亮；分辨率在连接时确定，转屏后需重连才跟随新方向。
           - Android 和 Windows 识别 pp 更新标签。旧版请先手动安装，后续接收测试版请在设置中选择预发布通道。
-          - 已知限制：尚未完成平板触控板及 Windows 虚拟显示器实机验收，UU 相关的周期性黑屏本版未处理。
+          - 已知限制：高刷实际 Hz、无障碍捕获、触控板滚动均待真机验收；电源 / 音量 / 部分厂商 Fn 组合仍归系统。
 
           [Android APK]($url/Airhand_${v}_android.apk) · [Windows x64]($url/Airhand_${v}_windows-x64-setup.exe) · [SHA256SUMS.txt]($url/SHA256SUMS.txt)
           EOF
